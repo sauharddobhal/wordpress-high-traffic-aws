@@ -93,7 +93,7 @@ flowchart TD
 | Storage | `terraform/modules/storage` | S3 media bucket, EFS filesystem and mount targets |
 | CDN | `terraform/modules/cdn` | CloudFront distribution with Origin Shield, cache behaviors |
 | Security | `terraform/modules/security` | WAF web ACL with WordPress-tuned managed rule groups, security groups |
-| Cache invalidation | `scripts/cache-invalidation-lambda` | Lambda triggered by a WordPress publish webhook, invalidates the specific CloudFront path instead of the whole distribution |
+| Cache invalidation | `scripts/cache-invalidation-lambda` | Lambda triggered by a WordPress publish webhook via a Function URL, invalidates the specific CloudFront path instead of the whole distribution, captures failures to SQS (see "Failure handling" below) |
 
 ## Cache invalidation strategy
 
@@ -103,11 +103,24 @@ mechanisms:
 
 1. **Short-ish default TTL** (5-10 minutes) on HTML, so worst case staleness is bounded
    even if nothing else fires.
-2. **Targeted invalidation on publish.** A WordPress webhook (`save_post` hook) calls an
-   API Gateway endpoint backed by the Lambda in `scripts/cache-invalidation-lambda`,
-   which invalidates just the changed path(s) in CloudFront immediately, rather than
+2. **Targeted invalidation on publish.** A WordPress webhook (`save_post` hook) calls
+   the Lambda Function URL backed by `scripts/cache-invalidation-lambda`, which
+   invalidates just the changed path(s) in CloudFront immediately, rather than
    purging the whole distribution (which would cause a cache-miss storm against the
    origin right after every single edit).
+
+### Failure handling on a synchronously-invoked Lambda
+
+This Lambda is invoked via a Function URL, which uses synchronous (`RequestResponse`)
+invocation, not the asynchronous invocation that EventBridge or SNS use. That
+distinction matters: Lambda's automatic async failure handling (Destinations, the
+built-in DLQ config) only fires for asynchronous invocations. Wiring up an async DLQ on
+a Function-URL-triggered Lambda the way you would for an EventBridge-triggered one
+would be configured in Terraform but would never actually fire, a non-functional safety
+feature that looks correct on paper. Instead, the handler itself catches a CloudFront
+API failure and pushes it to an SQS queue before returning the error response (see
+`handler.py`), and an optional CloudWatch alarm on the function's error rate notifies
+on failures via `var.alert_email`.
 
 ## What's a realistic pattern vs. what's simplified for this portfolio
 
@@ -119,6 +132,11 @@ mechanisms:
   and important operational detail, not a nice-to-have.
 - Externalizing PHP sessions and object cache to Redis, so the app tier is genuinely
   stateless, is what makes the Auto Scaling Group actually safe to scale in and out.
+- Matching the failure-handling mechanism to the actual invocation type (explicit SQS
+  capture inside the handler for the synchronously-invoked Function URL Lambda, rather
+  than an async Destinations/DLQ config that would silently never fire for this trigger
+  type) is the kind of detail that's easy to get wrong by copying a pattern from a
+  different trigger type without checking whether it actually applies.
 
 **Simplified for portfolio purposes:**
 - The 92% cache-hit ratio and 5x peak factor are reasonable planning assumptions, not

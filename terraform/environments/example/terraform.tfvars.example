@@ -12,3 +12,6 @@ domain_aliases                 = ["www.REPLACE_ME.com"]
 cloudfront_acm_certificate_arn = "arn:aws:acm:us-east-1:REPLACE_ME:certificate/REPLACE_ME"
 
 webhook_shared_secret = "REPLACE_ME-generate-a-long-random-value"
+
+# Optional: get notified on cache-invalidation Lambda errors. Omit to skip the alarm.
+# alert_email = "REPLACE_ME@example.com"

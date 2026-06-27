@@ -95,4 +95,5 @@ module "cache_invalidation" {
   cloudfront_distribution_id  = module.cdn.distribution_id
   cloudfront_distribution_arn = module.cdn.distribution_arn
   webhook_shared_secret       = var.webhook_shared_secret
+  alert_email                 = var.alert_email
 }

@@ -49,6 +49,65 @@ resource "aws_iam_role_policy" "lambda_invalidation_access" {
   policy = data.aws_iam_policy_document.lambda_invalidation_access.json
 }
 
+# --- Failure capture ---
+# This function is invoked via a Lambda Function URL, which uses synchronous
+# (RequestResponse) invocation. Lambda's automatic async failure handling
+# (Destinations, the built-in DLQ config) only applies to asynchronous invocations and
+# would simply never fire here, configuring it would look like a safety feature while
+# doing nothing. Instead, the handler itself catches a CloudFront API failure and
+# pushes it to this queue before returning the error response; see handler.py.
+
+resource "aws_sqs_queue" "failed_invalidations" {
+  name                      = "${var.name_prefix}-failed-invalidations"
+  message_retention_seconds = 1209600 # 14 days
+}
+
+data "aws_iam_policy_document" "failed_invalidations_send" {
+  statement {
+    effect    = "Allow"
+    actions   = ["sqs:SendMessage"]
+    resources = [aws_sqs_queue.failed_invalidations.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "failed_invalidations_send" {
+  name   = "${var.name_prefix}-failed-invalidations-send"
+  role   = aws_iam_role.lambda.id
+  policy = data.aws_iam_policy_document.failed_invalidations_send.json
+}
+
+resource "aws_sns_topic" "alerts" {
+  count = var.alert_email != null ? 1 : 0
+  name  = "${var.name_prefix}-cache-invalidation-alerts"
+}
+
+resource "aws_sns_topic_subscription" "alerts_email" {
+  count     = var.alert_email != null ? 1 : 0
+  topic_arn = aws_sns_topic.alerts[0].arn
+  protocol  = "email"
+  endpoint  = var.alert_email
+}
+
+resource "aws_cloudwatch_metric_alarm" "errors" {
+  count               = var.alert_email != null ? 1 : 0
+  alarm_name          = "${var.name_prefix}-cache-invalidation-errors"
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  evaluation_periods  = 1
+  metric_name         = "Errors"
+  namespace           = "AWS/Lambda"
+  period              = 300
+  statistic           = "Sum"
+  threshold           = 1
+  treat_missing_data  = "notBreaching"
+
+  dimensions = {
+    FunctionName = aws_lambda_function.this.function_name
+  }
+
+  alarm_actions = [aws_sns_topic.alerts[0].arn]
+  ok_actions    = [aws_sns_topic.alerts[0].arn]
+}
+
 resource "aws_lambda_function" "this" {
   function_name    = "${var.name_prefix}-cache-invalidation"
   role             = aws_iam_role.lambda.arn
@@ -61,8 +120,9 @@ resource "aws_lambda_function" "this" {
 
   environment {
     variables = {
-      CLOUDFRONT_DISTRIBUTION_ID = var.cloudfront_distribution_id
-      WEBHOOK_SHARED_SECRET      = var.webhook_shared_secret
+      CLOUDFRONT_DISTRIBUTION_ID    = var.cloudfront_distribution_id
+      WEBHOOK_SHARED_SECRET         = var.webhook_shared_secret
+      FAILED_INVALIDATIONS_QUEUE_URL = aws_sqs_queue.failed_invalidations.url
     }
   }
 }

@@ -18,3 +18,9 @@ variable "webhook_shared_secret" {
   type        = string
   sensitive   = true
 }
+
+variable "alert_email" {
+  description = "Optional email address to notify on Lambda errors (e.g. CloudFront API failures) and to receive failed-invalidation alerts. If null, no SNS topic or CloudWatch alarm is created, errors would only be visible in CloudWatch Logs and the failed-invalidations SQS queue."
+  type        = string
+  default     = null
+}

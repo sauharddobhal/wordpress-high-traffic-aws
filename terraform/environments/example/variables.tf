@@ -116,3 +116,9 @@ variable "webhook_shared_secret" {
   type        = string
   sensitive   = true
 }
+
+variable "alert_email" {
+  description = "Optional email to notify on cache-invalidation Lambda errors. If null, no CloudWatch alarm is created."
+  type        = string
+  default     = null
+}
